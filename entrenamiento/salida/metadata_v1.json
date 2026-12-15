@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "modelo": "RandomForestClassifier",
+  "run_id": "999fb6ccc74b45e492f2a5517280a5ba",
+  "fecha": "2026-11-06T05:04:27",
+  "metricas": {
+    "accuracy": 0.6214,
+    "roc_auc": 0.783,
+    "recall_compra": 0.8578,
+    "precision_compra": 0.2228,
+    "f1_compra": 0.3537
+  },
+  "comparacion": [
+    {
+      "modelo": "DecisionTreeClassifier",
+      "run_id": "f1b73ea9a27242ed8556bc73522e8863",
+      "accuracy": 0.631,
+      "roc_auc": 0.7689,
+      "recall_compra": 0.8229,
+      "precision_compra": 0.2223,
+      "f1_compra": 0.3501
+    },
+    {
+      "modelo": "RandomForestClassifier",
+      "run_id": "999fb6ccc74b45e492f2a5517280a5ba",
+      "accuracy": 0.6214,
+      "roc_auc": 0.783,
+      "recall_compra": 0.8578,
+      "precision_compra": 0.2228,
+      "f1_compra": 0.3537
+    },
+    {
+      "modelo": "GradientBoostingClassifier",
+      "run_id": "376a9ea6055d4151a0add2300568a78d",
+      "accuracy": 0.6271,
+      "roc_auc": 0.7779,
+      "recall_compra": 0.8426,
+      "precision_compra": 0.2233,
+      "f1_compra": 0.353
+    }
+  ]
+}

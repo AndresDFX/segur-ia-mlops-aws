@@ -1,0 +1,158 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: SegurIA (prototipo final) - API en ECS Fargate en subredes privadas detras de un ALB, endpoints de VPC y reentrenamiento automatico con EventBridge.
+Parameters:
+  Imagen: {Type: String}
+  Bucket: {Type: String}
+  Tabla: {Type: String}
+  Vpc: {Type: AWS::EC2::VPC::Id}
+  Subredes: {Type: List<AWS::EC2::Subnet::Id>, Description: subredes publicas (solo para el ALB)}
+  ImagenReentrenar: {Type: String}
+Resources:
+  # ---- Red privada: las tareas no tienen IP publica; los servicios de AWS se alcanzan por endpoints de VPC ----
+  PrivadaA: {Type: AWS::EC2::Subnet, Properties: {VpcId: !Ref Vpc, CidrBlock: 172.31.160.0/20, AvailabilityZone: us-east-1a, MapPublicIpOnLaunch: false, Tags: [{Key: Name, Value: segur-ia-privada-a}]}}
+  PrivadaB: {Type: AWS::EC2::Subnet, Properties: {VpcId: !Ref Vpc, CidrBlock: 172.31.176.0/20, AvailabilityZone: us-east-1b, MapPublicIpOnLaunch: false, Tags: [{Key: Name, Value: segur-ia-privada-b}]}}
+  TablaRutas: {Type: AWS::EC2::RouteTable, Properties: {VpcId: !Ref Vpc, Tags: [{Key: Name, Value: segur-ia-privada-sin-internet}]}}
+  AsocA: {Type: AWS::EC2::SubnetRouteTableAssociation, Properties: {SubnetId: !Ref PrivadaA, RouteTableId: !Ref TablaRutas}}
+  AsocB: {Type: AWS::EC2::SubnetRouteTableAssociation, Properties: {SubnetId: !Ref PrivadaB, RouteTableId: !Ref TablaRutas}}
+  EpS3: {Type: AWS::EC2::VPCEndpoint, Properties: {VpcId: !Ref Vpc, ServiceName: !Sub "com.amazonaws.${AWS::Region}.s3", VpcEndpointType: Gateway, RouteTableIds: [!Ref TablaRutas]}}
+  EpDynamo: {Type: AWS::EC2::VPCEndpoint, Properties: {VpcId: !Ref Vpc, ServiceName: !Sub "com.amazonaws.${AWS::Region}.dynamodb", VpcEndpointType: Gateway, RouteTableIds: [!Ref TablaRutas]}}
+  SgEndpoints:
+    Type: AWS::EC2::SecurityGroup
+    Properties: {GroupDescription: HTTPS desde las tareas hacia los endpoints, VpcId: !Ref Vpc,
+                 SecurityGroupIngress: [{IpProtocol: tcp, FromPort: 443, ToPort: 443, SourceSecurityGroupId: !Ref SgTarea}, {IpProtocol: tcp, FromPort: 443, ToPort: 443, SourceSecurityGroupId: !Ref SgReentrenar}]}
+  EpEcrApi: {Type: AWS::EC2::VPCEndpoint, Properties: {VpcId: !Ref Vpc, ServiceName: !Sub "com.amazonaws.${AWS::Region}.ecr.api", VpcEndpointType: Interface, PrivateDnsEnabled: true, SubnetIds: [!Ref PrivadaA, !Ref PrivadaB], SecurityGroupIds: [!Ref SgEndpoints]}}
+  EpEcrDkr: {Type: AWS::EC2::VPCEndpoint, Properties: {VpcId: !Ref Vpc, ServiceName: !Sub "com.amazonaws.${AWS::Region}.ecr.dkr", VpcEndpointType: Interface, PrivateDnsEnabled: true, SubnetIds: [!Ref PrivadaA, !Ref PrivadaB], SecurityGroupIds: [!Ref SgEndpoints]}}
+  EpLogs: {Type: AWS::EC2::VPCEndpoint, Properties: {VpcId: !Ref Vpc, ServiceName: !Sub "com.amazonaws.${AWS::Region}.logs", VpcEndpointType: Interface, PrivateDnsEnabled: true, SubnetIds: [!Ref PrivadaA, !Ref PrivadaB], SecurityGroupIds: [!Ref SgEndpoints]}}
+  EpEcs: {Type: AWS::EC2::VPCEndpoint, Properties: {VpcId: !Ref Vpc, ServiceName: !Sub "com.amazonaws.${AWS::Region}.ecs", VpcEndpointType: Interface, PrivateDnsEnabled: true, SubnetIds: [!Ref PrivadaA, !Ref PrivadaB], SecurityGroupIds: [!Ref SgEndpoints]}}
+  Logs: {Type: AWS::Logs::LogGroup, Properties: {LogGroupName: /ecs/segur-ia, RetentionInDays: 7}}
+  Cluster: {Type: AWS::ECS::Cluster, Properties: {ClusterName: segur-ia, ClusterSettings: [{Name: containerInsights, Value: enabled}]}}
+  RolEjecucion:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument: {Statement: [{Effect: Allow, Principal: {Service: ecs-tasks.amazonaws.com}, Action: sts:AssumeRole}]}
+      ManagedPolicyArns: [arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy]
+  RolTarea:   # minimo privilegio: leer el modelo y escribir predicciones
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument: {Statement: [{Effect: Allow, Principal: {Service: ecs-tasks.amazonaws.com}, Action: sts:AssumeRole}]}
+      Policies:
+        - PolicyName: segur-ia-datos
+          PolicyDocument:
+            Statement:
+              - {Effect: Allow, Action: s3:GetObject, Resource: !Sub "arn:aws:s3:::${Bucket}/modelos/*"}
+              - {Effect: Allow, Action: dynamodb:PutItem, Resource: !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Tabla}"}
+  SgAlb:
+    Type: AWS::EC2::SecurityGroup
+    Properties: {GroupDescription: ALB publico, VpcId: !Ref Vpc, SecurityGroupIngress: [{IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0}]}
+  SgTarea:
+    Type: AWS::EC2::SecurityGroup
+    Properties: {GroupDescription: Solo trafico desde el ALB, VpcId: !Ref Vpc, SecurityGroupIngress: [{IpProtocol: tcp, FromPort: 8000, ToPort: 8000, SourceSecurityGroupId: !Ref SgAlb}]}
+  Alb: {Type: AWS::ElasticLoadBalancingV2::LoadBalancer, Properties: {Name: segur-ia-alb, Subnets: !Ref Subredes, SecurityGroups: [!Ref SgAlb]}}
+  Grupo:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties: {Name: segur-ia-tg, Port: 8000, Protocol: HTTP, TargetType: ip, VpcId: !Ref Vpc, HealthCheckPath: /salud, HealthCheckIntervalSeconds: 15, HealthyThresholdCount: 2,
+                 TargetGroupAttributes: [{Key: deregistration_delay.timeout_seconds, Value: "15"}]}
+  Oyente:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties: {LoadBalancerArn: !Ref Alb, Port: 80, Protocol: HTTP, DefaultActions: [{Type: forward, TargetGroupArn: !Ref Grupo}]}
+  Tarea:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: segur-ia-api
+      Cpu: "512"
+      Memory: "1024"
+      NetworkMode: awsvpc
+      RequiresCompatibilities: [FARGATE]
+      RuntimePlatform: {CpuArchitecture: X86_64, OperatingSystemFamily: LINUX}
+      ExecutionRoleArn: !GetAtt RolEjecucion.Arn
+      TaskRoleArn: !GetAtt RolTarea.Arn
+      ContainerDefinitions:
+        - Name: api
+          Image: !Ref Imagen
+          PortMappings: [{ContainerPort: 8000}]
+          Environment: [{Name: BUCKET, Value: !Ref Bucket}, {Name: TABLA, Value: !Ref Tabla}, {Name: MODELO_PREFIJO, Value: modelos/actual/}]
+          LogConfiguration: {LogDriver: awslogs, Options: {awslogs-group: !Ref Logs, awslogs-region: !Ref AWS::Region, awslogs-stream-prefix: api}}
+  Servicio:
+    Type: AWS::ECS::Service
+    DependsOn: [Oyente, EpS3, EpDynamo, EpEcrApi, EpEcrDkr, EpLogs, AsocA, AsocB]
+    Properties:
+      ServiceName: segur-ia-api
+      Cluster: !Ref Cluster
+      LaunchType: FARGATE
+      DesiredCount: 1
+      TaskDefinition: !Ref Tarea
+      DeploymentConfiguration: {MinimumHealthyPercent: 100, MaximumPercent: 200, DeploymentCircuitBreaker: {Enable: true, Rollback: true}}
+      NetworkConfiguration: {AwsvpcConfiguration: {AssignPublicIp: DISABLED, Subnets: [!Ref PrivadaA, !Ref PrivadaB], SecurityGroups: [!Ref SgTarea]}}
+      LoadBalancers: [{ContainerName: api, ContainerPort: 8000, TargetGroupArn: !Ref Grupo}]
+  Escalable:
+    Type: AWS::ApplicationAutoScaling::ScalableTarget
+    Properties: {MaxCapacity: 3, MinCapacity: 1, ResourceId: !Sub "service/${Cluster}/${Servicio.Name}", ScalableDimension: ecs:service:DesiredCount, ServiceNamespace: ecs}
+  Politica:
+    Type: AWS::ApplicationAutoScaling::ScalingPolicy
+    Properties:
+      PolicyName: segur-ia-cpu
+      PolicyType: TargetTrackingScaling
+      ScalingTargetId: !Ref Escalable
+      TargetTrackingScalingPolicyConfiguration: {TargetValue: 60, ScaleInCooldown: 120, ScaleOutCooldown: 30, PredefinedMetricSpecification: {PredefinedMetricType: ECSServiceAverageCPUUtilization}}
+  # ---- Reentrenamiento automatico: EventBridge -> tarea de Fargate (drift con Evidently, reentrenar, publicar, desplegar) ----
+  SgReentrenar: {Type: AWS::EC2::SecurityGroup, Properties: {GroupDescription: Tarea de reentrenamiento sin trafico de entrada, VpcId: !Ref Vpc}}
+  RolReentrenar:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument: {Statement: [{Effect: Allow, Principal: {Service: ecs-tasks.amazonaws.com}, Action: sts:AssumeRole}]}
+      Policies:
+        - PolicyName: segur-ia-reentrenar
+          PolicyDocument:
+            Statement:
+              - {Effect: Allow, Action: s3:GetObject, Resource: [!Sub "arn:aws:s3:::${Bucket}/datos/*", !Sub "arn:aws:s3:::${Bucket}/modelos/*"]}
+              - {Effect: Allow, Action: s3:ListBucket, Resource: !Sub "arn:aws:s3:::${Bucket}"}
+              - {Effect: Allow, Action: s3:PutObject, Resource: [!Sub "arn:aws:s3:::${Bucket}/modelos/*", !Sub "arn:aws:s3:::${Bucket}/reportes/*"]}
+              - {Effect: Allow, Action: dynamodb:Scan, Resource: !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Tabla}"}
+              - {Effect: Allow, Action: ecs:UpdateService, Resource: !Sub "arn:aws:ecs:${AWS::Region}:${AWS::AccountId}:service/segur-ia/segur-ia-api"}
+  TareaReentrenar:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: segur-ia-reentrenar
+      Cpu: "2048"
+      Memory: "8192"
+      NetworkMode: awsvpc
+      RequiresCompatibilities: [FARGATE]
+      RuntimePlatform: {CpuArchitecture: X86_64, OperatingSystemFamily: LINUX}
+      ExecutionRoleArn: !GetAtt RolEjecucion.Arn
+      TaskRoleArn: !GetAtt RolReentrenar.Arn
+      ContainerDefinitions:
+        - Name: reentrenar
+          Image: !Ref ImagenReentrenar
+          Environment: [{Name: BUCKET, Value: !Ref Bucket}, {Name: TABLA, Value: !Ref Tabla}]
+          LogConfiguration: {LogDriver: awslogs, Options: {awslogs-group: !Ref Logs, awslogs-region: !Ref AWS::Region, awslogs-stream-prefix: reentrenar}}
+  RolEventos:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument: {Statement: [{Effect: Allow, Principal: {Service: events.amazonaws.com}, Action: sts:AssumeRole}]}
+      Policies:
+        - PolicyName: lanzar-reentrenamiento
+          PolicyDocument:
+            Statement:
+              - {Effect: Allow, Action: ecs:RunTask, Resource: !Ref TareaReentrenar}
+              - {Effect: Allow, Action: iam:PassRole, Resource: [!GetAtt RolEjecucion.Arn, !GetAtt RolReentrenar.Arn]}
+  ReglaSemanal:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: segur-ia-reentrenamiento-semanal
+      ScheduleExpression: rate(7 days)
+      State: ENABLED
+      Targets:
+        - Id: reentrenar
+          Arn: !GetAtt Cluster.Arn
+          RoleArn: !GetAtt RolEventos.Arn
+          EcsParameters:
+            TaskDefinitionArn: !Ref TareaReentrenar
+            TaskCount: 1
+            LaunchType: FARGATE
+            NetworkConfiguration: {AwsVpcConfiguration: {AssignPublicIp: DISABLED, Subnets: [!Ref PrivadaA, !Ref PrivadaB], SecurityGroups: [!Ref SgReentrenar]}}
+Outputs:
+  URL: {Value: !Sub "http://${Alb.DNSName}/"}
+  Cluster: {Value: !Ref Cluster}
+  TareaReentrenar: {Value: !Ref TareaReentrenar}
+  SubredesPrivadas: {Value: !Join [",", [!Ref PrivadaA, !Ref PrivadaB]]}
+  SgReentrenar: {Value: !Ref SgReentrenar}

@@ -1,0 +1,27 @@
+<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SegurIA</title>
+<style>body{font-family:system-ui,sans-serif;margin:0;background:#f4f6fa;color:#1d2330}header{background:#c8102e;color:#fff;padding:18px 28px}
+header h1{margin:0;font-size:24px}header p{margin:4px 0 0;opacity:.9}main{max-width:900px;margin:24px auto;display:grid;grid-template-columns:1fr 1fr;gap:20px;padding:0 16px}
+.card{background:#fff;border-radius:10px;padding:20px;box-shadow:0 1px 4px #0002}label{display:block;font-size:13px;margin:10px 0 4px;color:#555}
+input,select{width:100%;padding:8px;border:1px solid #ccd;border-radius:6px;box-sizing:border-box}button{margin-top:16px;width:100%;padding:11px;background:#c8102e;color:#fff;border:0;border-radius:6px;font-size:15px;cursor:pointer}
+.big{font-size:48px;font-weight:700;margin:6px 0}.alto{color:#1a7f37}.medio{color:#b26a00}.bajo{color:#8b1d1d}.muted{color:#667;font-size:13px}
+@media(max-width:700px){main{grid-template-columns:1fr}}</style></head><body>
+<header><h1>SegurIA · Venta cruzada de seguros</h1><p>¿A qué cliente de seguro de salud le ofrecemos el seguro de vehículo?</p></header>
+<main><form class="card" id="f"><b>Datos del cliente</b>
+<label>Género</label><select name="Gender"><option>Male</option><option>Female</option></select>
+<label>Edad</label><input name="Age" type="number" value="44" min="18" max="100">
+<label>¿Tiene licencia de conducción?</label><select name="HasDrivingLicense"><option value="1">Sí</option><option value="0">No</option></select>
+<label>Región (código)</label><input name="RegionID" type="number" value="28">
+<label>¿Ya tiene seguro de vehículo con otra aseguradora? (Switch)</label><select name="Switch"><option value="0">No</option><option value="1">Sí</option></select>
+<label>¿Su vehículo tuvo accidentes?</label><select name="PastAccident"><option>Yes</option><option>No</option></select>
+<label>Prima anual actual (£)</label><input name="AnnualPremium" type="number" value="2630" step="0.01">
+<button>Predecir</button></form>
+<div class="card" id="r"><b>Resultado</b><p class="muted">Llena los datos y presiona «Predecir».</p></div></main>
+<script>
+fetch('/salud').then(r=>r.json()).then(s=>document.querySelector('header p').textContent+=` · modelo v${s.modelo_version} (${s.modelo}) · contenedor ${s.contenedor}`);
+document.getElementById('f').onsubmit=async e=>{e.preventDefault();const d=Object.fromEntries(new FormData(e.target));
+for(const k of['Age','HasDrivingLicense','Switch'])d[k]=parseInt(d[k]);for(const k of['RegionID','AnnualPremium'])d[k]=parseFloat(d[k]);
+const r=await(await fetch('/predecir',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)})).json();
+document.getElementById('r').innerHTML=`<b>Resultado</b><div class="big ${r.segmento}">${(r.probabilidad_compra*100).toFixed(1)} %</div>
+<p>Probabilidad de que compre el seguro de vehículo.</p><p><b>${r.ofrecer_seguro?'✅ Ofrecer el seguro':'⛔ No priorizar'}</b> · segmento ${r.segmento}</p>
+<p class="muted">Modelo v${r.modelo_version} · ${r.latencia_ms} ms · registrado en DynamoDB (${r.id.slice(0,8)})</p>`;};
+</script></body></html>

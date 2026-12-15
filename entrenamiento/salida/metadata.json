@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "modelo": "RandomForestClassifier",
+  "run_id": "298a4565746146549a0c612d23718a89",
+  "fecha": "2026-11-06T05:33:39",
+  "metricas": {
+    "accuracy": 0.6326,
+    "roc_auc": 0.7853,
+    "recall_compra": 0.8482,
+    "precision_compra": 0.2269,
+    "f1_compra": 0.358
+  },
+  "comparacion": [
+    {
+      "modelo": "RandomForestClassifier",
+      "run_id": "298a4565746146549a0c612d23718a89",
+      "accuracy": 0.6326,
+      "roc_auc": 0.7853,
+      "recall_compra": 0.8482,
+      "precision_compra": 0.2269,
+      "f1_compra": 0.358
+    }
+  ]
+}

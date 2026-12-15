@@ -1,0 +1,9 @@
+.env
+*.env
+artefactos/
+evidencia/
+mlruns/
+*.log
+despliegue.json
+__pycache__/
+entrenamiento/salida/model.pkl

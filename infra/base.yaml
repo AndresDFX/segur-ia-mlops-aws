@@ -1,0 +1,27 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: SegurIA - capa de datos (S3 para modelos y reportes, DynamoDB para predicciones, ECR para la imagen).
+Resources:
+  Bucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub segur-ia-${AWS::AccountId}
+      VersioningConfiguration: {Status: Enabled}
+      BucketEncryption: {ServerSideEncryptionConfiguration: [{ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}}]}
+      PublicAccessBlockConfiguration: {BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true}
+  Predicciones:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: segur-ia-predicciones
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{AttributeName: id, AttributeType: S}]
+      KeySchema: [{AttributeName: id, KeyType: HASH}]
+  Repositorio:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: segur-ia-api
+      ImageScanningConfiguration: {ScanOnPush: true}
+      EmptyOnDelete: true
+Outputs:
+  Bucket: {Value: !Ref Bucket}
+  Tabla: {Value: !Ref Predicciones}
+  Repositorio: {Value: !GetAtt Repositorio.RepositoryUri}
