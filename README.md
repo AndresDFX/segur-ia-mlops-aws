@@ -1,8 +1,8 @@
-# SegurIA — MLOps de riesgo de fraude en AWS
+# SegurIA — MLOps de venta cruzada de seguros en AWS
 
 Prototipo del curso *Computación Distribuida y Frameworks* (Maestría en Computación para el Desarrollo de Aplicaciones Inteligentes, Universidad del Valle, 2026-II). Autor: Julián Castaño.
 
-Un modelo de clasificación (Random Forest) se entrena y versiona con MLflow, se sirve con FastAPI en ECS Fargate detrás de un ALB y se monitorea con Evidently. Un reentrenamiento semanal (EventBridge) detecta *drift* en las predicciones reales y publica una nueva versión solo si mejora el ROC AUC.
+Un modelo de clasificación (Random Forest) predice qué clientes de una aseguradora de vehículos aceptarían un seguro adicional. Se entrena y versiona con MLflow, se sirve con FastAPI en ECS Fargate detrás de un ALB y se monitorea con Evidently. Un reentrenamiento semanal (EventBridge) detecta *drift* en las predicciones reales y publica una nueva versión solo si su ROC AUC es igual o mayor que el del modelo vigente.
 
 ## Estructura
 
